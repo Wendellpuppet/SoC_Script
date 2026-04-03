@@ -1,2 +1,2 @@
 # SoC_Script
-Useful script for SoC/IP designer
+Useful scripts for SoC/IP designer

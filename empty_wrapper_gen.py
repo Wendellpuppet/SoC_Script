@@ -4,6 +4,7 @@
 import re
 import sys
 from pathlib import Path
+from typing import List, Dict, Set, Tuple, Optional
 
 
 def remove_comments(text: str) -> str:
@@ -13,7 +14,7 @@ def remove_comments(text: str) -> str:
     return text
 
 
-def split_top_level_commas(text: str) -> list[str]:
+def split_top_level_commas(text: str) -> List[str]:
     """按顶层逗号切分，避免 [](){} 内部逗号误切"""
     items = []
     buf = []
@@ -54,7 +55,7 @@ def normalize_spaces(s: str) -> str:
     return re.sub(r'\s+', ' ', s).strip()
 
 
-def calc_width_from_range(width_text: str) -> tuple[int | None, str | None]:
+def calc_width_from_range(width_text: str) -> Tuple[Optional[int], Optional[str]]:
     """
     根据 [msb:lsb] 计算位宽
     返回:
@@ -77,34 +78,34 @@ def calc_width_from_range(width_text: str) -> tuple[int | None, str | None]:
     # 常见参数形式：WIDTH-1:0 -> WIDTH
     m2 = re.fullmatch(r'([A-Za-z_]\w*)\s*-\s*1', msb)
     if m2 and lsb == '0':
-        return None, f"({m2.group(1)})"
+        return None, "({})".format(m2.group(1))
 
     # 其他表达式，尽量保留成 (msb)-(lsb)+1
-    return None, f"(({msb})-({lsb})+1)"
+    return None, "(({})-({})+1)".format(msb, lsb)
 
 
-def zero_value_from_width(width_text: str | None) -> str:
+def zero_value_from_width(width_text: Optional[str]) -> str:
     """根据位宽文本生成 0 赋值"""
     if not width_text:
         return "1'b0"
 
     width_num, width_expr = calc_width_from_range(width_text)
     if width_num is not None:
-        return f"{{{width_num}{{1'b0}}}}"
+        return "{{{}{}}}".format(width_num, "{1'b0}")
     if width_expr is not None:
-        return f"{{{width_expr}{{1'b0}}}}"
+        return "{{{}{}}}".format(width_expr, "{1'b0}")
 
     return "1'b0"
 
 
-def detect_existing_assign_targets(rtl_text: str) -> set[str]:
+def detect_existing_assign_targets(rtl_text: str) -> Set[str]:
     """检测已有 assign 左值"""
     text = remove_comments(rtl_text)
     pattern = re.compile(r'\bassign\s+([A-Za-z_]\w*)\s*=')
     return set(pattern.findall(text))
 
 
-def detect_procedural_assignment_targets(rtl_text: str) -> set[str]:
+def detect_procedural_assignment_targets(rtl_text: str) -> Set[str]:
     """
     粗略检测 always/initial 过程赋值左值
     只做简单文本匹配，不是完整 parser
@@ -127,7 +128,7 @@ def detect_procedural_assignment_targets(rtl_text: str) -> set[str]:
     return targets
 
 
-def parse_ansi_outputs(rtl_text: str) -> list[dict]:
+def parse_ansi_outputs(rtl_text: str) -> List[Dict[str, Optional[str]]]:
     """
     解析 ANSI 风格 module 端口中的 output
     """
@@ -186,7 +187,7 @@ def parse_ansi_outputs(rtl_text: str) -> list[dict]:
     return outputs
 
 
-def parse_nonansi_outputs(rtl_text: str) -> list[dict]:
+def parse_nonansi_outputs(rtl_text: str) -> List[Dict[str, Optional[str]]]:
     """
     解析老式非 ANSI 写法:
       module xx(a, b, c);
@@ -196,7 +197,11 @@ def parse_nonansi_outputs(rtl_text: str) -> list[dict]:
     text = remove_comments(rtl_text)
 
     # 先确认确实有 module 声明
-    m = re.search(r'\bmodule\b\s+([A-Za-z_]\w*)\s*(?:#\s*\(.*?\)\s*)?\((.*?)\)\s*;', text, flags=re.S)
+    m = re.search(
+        r'\bmodule\b\s+([A-Za-z_]\w*)\s*(?:#\s*\(.*?\)\s*)?\((.*?)\)\s*;',
+        text,
+        flags=re.S
+    )
     if not m:
         return []
 
@@ -213,11 +218,6 @@ def parse_nonansi_outputs(rtl_text: str) -> list[dict]:
     outputs = []
 
     # 匹配 output 声明语句，以分号结束
-    # 例如:
-    # output a;
-    # output reg a, b;
-    # output [7:0] data;
-    # output reg [3:0] x, y;
     output_decl_pattern = re.compile(r'\boutput\b\s+(.*?);', flags=re.S)
 
     for m_decl in output_decl_pattern.finditer(body):
@@ -245,7 +245,7 @@ def parse_nonansi_outputs(rtl_text: str) -> list[dict]:
     return outputs
 
 
-def parse_all_outputs(rtl_text: str) -> list[dict]:
+def parse_all_outputs(rtl_text: str) -> List[Dict[str, Optional[str]]]:
     """
     同时支持 ANSI / 非 ANSI
     优先解析 ANSI；如果没解析到，再尝试非 ANSI
@@ -264,7 +264,11 @@ def parse_all_outputs(rtl_text: str) -> list[dict]:
     return merged
 
 
-def gen_assign_lines(outputs: list[dict], existing_targets: set[str], procedural_targets: set[str]) -> list[str]:
+def gen_assign_lines(
+    outputs: List[Dict[str, Optional[str]]],
+    existing_targets: Set[str],
+    procedural_targets: Set[str]
+) -> List[str]:
     """
     只给未被 assign / always 驱动的 output 生成默认 0 赋值
     """
@@ -283,12 +287,16 @@ def gen_assign_lines(outputs: list[dict], existing_targets: set[str], procedural
             continue
 
         zero_value = zero_value_from_width(item["width_text"])
-        lines.append(f"assign {name:<{max_len}} = {zero_value};")
+        lines.append("assign {name:<{w}} = {value};".format(
+            name=name,
+            w=max_len,
+            value=zero_value
+        ))
 
     return lines
 
 
-def insert_before_endmodule(rtl_text: str, assign_lines: list[str]) -> str:
+def insert_before_endmodule(rtl_text: str, assign_lines: List[str]) -> str:
     if not assign_lines:
         return rtl_text
 
@@ -310,7 +318,22 @@ def process_rtl_text(rtl_text: str) -> str:
     return insert_before_endmodule(rtl_text, assign_lines)
 
 
-def main():
+def gen_output_path(rtl_path: Path) -> Path:
+    """
+    生成 xxx_empty_wrapper.sv
+    如果已经是 *_empty_wrapper，则避免重复追加
+    """
+    stem = rtl_path.stem
+
+    if stem.endswith("_empty_wrapper"):
+        new_stem = stem
+    else:
+        new_stem = stem + "_empty_wrapper"
+
+    return rtl_path.with_name(new_stem + rtl_path.suffix)
+
+
+def main() -> None:
     if len(sys.argv) < 2:
         print("用法: python3 insert_output_zero_assign.py <rtl_file> [--inplace]")
         sys.exit(1)
@@ -319,7 +342,7 @@ def main():
     inplace = "--inplace" in sys.argv[2:]
 
     if not rtl_path.exists():
-        print(f"错误: 文件不存在: {rtl_path}")
+        print("错误: 文件不存在: {}".format(rtl_path))
         sys.exit(1)
 
     rtl_text = rtl_path.read_text(encoding="utf-8")
@@ -327,11 +350,11 @@ def main():
 
     if inplace:
         rtl_path.write_text(new_text, encoding="utf-8")
-        print(f"已直接修改文件: {rtl_path}")
+        print("已直接修改文件: {}".format(rtl_path))
     else:
-        new_path = rtl_path.with_name(rtl_path.stem + "_empty_wrapper" + rtl_path.suffix)
+        new_path = gen_output_path(rtl_path)
         new_path.write_text(new_text, encoding="utf-8")
-        print(f"已生成新文件: {new_path}")
+        print("已生成新文件: {}".format(new_path))
 
 
 if __name__ == "__main__":
